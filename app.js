@@ -190,13 +190,41 @@ async function rpc(fn, args = {}) {
   try {
     const r = await fetch(`${API}/rest/v1/rpc/${fn}`, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json', apikey: KEY }, /^eyJ/.test(KEY) ? { Authorization: 'Bearer ' + KEY } : {}), body: JSON.stringify(args) });
     const j = await r.json().catch(() => null);
-    if (!r.ok) { const m = (j && (j.message || j.hint)) || ''; if (/could not find the function|schema cache|does not exist/i.test(m)) return { error: 'The database is not set up yet. In Supabase, open SQL Editor, paste setup.sql and press Run.', server: true }; if (r.status === 401 || /api key|apikey|jwt/i.test(m)) return { error: 'The Supabase key in config.js is not accepted. Check the URL and publishable key.', server: true }; return { error: m || 'Server error ' + r.status, server: true }; }
+    if (!r.ok) { const m = (j && (j.message || j.hint)) || ''; if (/could not find the function|schema cache|does not exist/i.test(m)) { setTimeout(showSetup, 50); return { error: 'The database is not set up yet. In Supabase, open SQL Editor, paste setup.sql and press Run.', server: true, setup: true }; } if (r.status === 401 || /api key|apikey|jwt/i.test(m)) return { error: 'The Supabase key in config.js is not accepted. Check the URL and publishable key.', server: true }; return { error: m || 'Server error ' + r.status, server: true }; }
     if (offline) { offline = false; toast('Back online.', 'good'); }
     return j || {};
   } catch (e) {
     if (!offline) { offline = true; toast('No internet connection. Retrying…', 'warn'); }
     return { error: 'No internet connection.', network: true };
   }
+}
+/* Setup helper: shown when Supabase answers but setup.sql has not been run. */
+const SB_REF = (API.match(/^https:\/\/([a-z0-9]+)\.supabase\.co/) || [])[1] || '';
+let setupOpen = false, setupSQL = '';
+function showSetup() {
+  if (setupOpen) return; setupOpen = true;
+  const sqlUrl = SB_REF ? `https://supabase.com/dashboard/project/${SB_REF}/sql/new` : 'https://supabase.com/dashboard/projects';
+  const el = sheet(`<div class="stack"><div class="row between" style="flex-wrap:nowrap"><h2 style="margin:0">Finish the database setup</h2><button class="btn sm" data-close aria-label="Close">${ui('x')}</button></div>
+    <p class="muted" style="margin:0">Your Supabase project is connected, but the Visit Circle tables and functions are not in it yet. This takes about one minute, once.</p>
+    <ol style="margin:0;padding-left:22px;line-height:1.7">
+      <li>Tap <b>Copy setup script</b>.</li>
+      <li>Tap <b>Open SQL Editor</b> and sign in to Supabase if asked.</li>
+      <li>Paste into the empty query box and press <b>Run</b> (bottom right). You should see "Visit Circle is set up".</li>
+      <li>Come back here and tap <b>Check again</b>.</li></ol>
+    <button class="btn pri wide" id="su-copy">${ui('copy')}Copy setup script</button>
+    <a class="btn dark wide" href="${esc(sqlUrl)}" target="_blank" rel="noopener">${ui('send')}Open SQL Editor</a>
+    <button class="btn wide" id="su-check">${ui('check')}Check again</button>
+    <p class="small muted" id="su-st" aria-live="polite" style="margin:0"></p>
+    <details><summary class="small" style="cursor:pointer">Copy not working? Show the script</summary><textarea id="su-txt" readonly style="width:100%;height:220px;margin-top:8px;font:12px/1.4 monospace;border-radius:12px;border:1px solid var(--line2);background:var(--surface);color:var(--ink);padding:10px">Loading…</textarea></details></div>`, () => { setupOpen = false; });
+  const load = setupSQL ? Promise.resolve(setupSQL) : fetch('setup.sql', { cache: 'no-store' }).then(r => r.ok ? r.text() : Promise.reject()).then(t => (setupSQL = t));
+  load.then(t => { const x = $('#su-txt', el); if (x) x.value = t; }).catch(() => { const x = $('#su-txt', el); if (x) x.value = 'Could not load setup.sql. Open it from the GitHub repository instead.'; });
+  $('#su-copy', el).onclick = async () => { const t = setupSQL || $('#su-txt', el).value;
+    try { await navigator.clipboard.writeText(t); $('#su-st', el).textContent = 'Copied. Now open the SQL Editor and paste it.'; toast('Setup script copied.', 'good'); }
+    catch (e) { const d = $('details', el); d.open = true; const x = $('#su-txt', el); x.focus(); x.select(); $('#su-st', el).textContent = 'Your browser blocked copying. The script is selected below: copy it from there.'; } };
+  $('#su-check', el).onclick = async e => { const b = e.currentTarget; b.disabled = true; $('#su-st', el).textContent = 'Checking…';
+    const r = await rpc('vc_business_info', { p_slug: DEF }); b.disabled = false;
+    if (r.biz) { setupOpen = false; closeSheet(); confetti(); toast('Database is ready. Everything is live now!', 'good'); route(); }
+    else { setupOpen = false; $('#su-st', el).textContent = r.setup ? 'Not set up yet. Make sure you pressed Run and saw "Visit Circle is set up".' : (r.error || 'Still not reachable.'); setupOpen = true; } };
 }
 /* Demo store: same functions and answers as setup.sql, kept in this browser only. */
 const LOCAL = (() => {
@@ -313,6 +341,7 @@ const topBar = (right = '') => `<header class="bar"><a class="logo" href="#/">${
 /* ================= HUB ================= */
 function vHub() {
   document.title = 'Visit Circle';
+  if (REMOTE && !vHub.checked) { vHub.checked = 1; rpc('vc_business_info', { p_slug: DEF }); }
   const s = DEF, demo = { ...TYPES.salon, type: 'salon', total: 6 };
   const local = SRV && /^(localhost|127\.)/.test(location.hostname);
   app.innerHTML = `

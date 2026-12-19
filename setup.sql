@@ -359,4 +359,12 @@ do $$ declare f text; begin
   end loop;
 end $$;
 
+-- Fixed search path on helper functions (Supabase security advisor).
+alter function vc_ms(timestamptz) set search_path = public;
+alter function vc_pub(vc_business) set search_path = public;
+alter function vc_cardj(vc_cards, boolean) set search_path = public;
+alter function vc_evj(vc_events) set search_path = public;
+alter function vc_code() set search_path = public;
+notify pgrst, 'reload schema';
+
 select 'Visit Circle is set up. Demo business: demo, staff PIN 1234, owner PIN 4321.' as result;
